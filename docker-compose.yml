@@ -1,0 +1,160 @@
+version: "3.8"
+
+services:
+  # === Hazelcast Cluster (3 nodes) ===
+  hz1:
+    image: hazelcast/hazelcast:5.3
+    container_name: hz1
+    ports:
+      - "5701:5701"
+    environment:
+      - HZ_CLUSTERNAME=dev
+      - JAVA_OPTS=-Dhazelcast.config=/opt/hazelcast/config/hazelcast.yaml
+    volumes:
+      - ./hazelcast/hazelcast.yaml:/opt/hazelcast/config/hazelcast.yaml:ro
+    networks:
+      - app-network
+
+  hz2:
+    image: hazelcast/hazelcast:5.3
+    container_name: hz2
+    ports:
+      - "5702:5701"
+    environment:
+      - HZ_CLUSTERNAME=dev
+      - JAVA_OPTS=-Dhazelcast.config=/opt/hazelcast/config/hazelcast.yaml
+    volumes:
+      - ./hazelcast/hazelcast.yaml:/opt/hazelcast/config/hazelcast.yaml:ro
+    networks:
+      - app-network
+
+  hz3:
+    image: hazelcast/hazelcast:5.3
+    container_name: hz3
+    ports:
+      - "5703:5701"
+    environment:
+      - HZ_CLUSTERNAME=dev
+      - JAVA_OPTS=-Dhazelcast.config=/opt/hazelcast/config/hazelcast.yaml
+    volumes:
+      - ./hazelcast/hazelcast.yaml:/opt/hazelcast/config/hazelcast.yaml:ro
+    networks:
+      - app-network
+
+  # === MongoDB ===
+  mongodb:
+    image: mongo:6.0
+    container_name: mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - app-network
+
+  # === Logging Service (3 instances) ===
+  logging-service-1:
+    build:
+      context: .
+      dockerfile: logging-service/Dockerfile
+    container_name: logging-service-1
+    environment:
+      - HAZELCAST_HOST=hz1
+      - HAZELCAST_PORT=5701
+      - GRPC_PORT=50051
+      - SERVICE_NAME=logging-service-1
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "50051:50051"
+    depends_on:
+      - hz1
+      - hz2
+      - hz3
+    networks:
+      - app-network
+
+  logging-service-2:
+    build:
+      context: .
+      dockerfile: logging-service/Dockerfile
+    container_name: logging-service-2
+    environment:
+      - HAZELCAST_HOST=hz2
+      - HAZELCAST_PORT=5701
+      - GRPC_PORT=50051
+      - SERVICE_NAME=logging-service-2
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "50052:50051"
+    depends_on:
+      - hz1
+      - hz2
+      - hz3
+    networks:
+      - app-network
+
+  logging-service-3:
+    build:
+      context: .
+      dockerfile: logging-service/Dockerfile
+    container_name: logging-service-3
+    environment:
+      - HAZELCAST_HOST=hz3
+      - HAZELCAST_PORT=5701
+      - GRPC_PORT=50051
+      - SERVICE_NAME=logging-service-3
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "50053:50051"
+    depends_on:
+      - hz1
+      - hz2
+      - hz3
+    networks:
+      - app-network
+
+  # === Counter Service (messages-service with MongoDB) ===
+  counter-service:
+    build:
+      context: .
+      dockerfile: messages-service/Dockerfile
+    container_name: counter-service
+    environment:
+      - MONGO_URI=mongodb://mongodb:27017
+      - MONGO_DB=counter_service
+      - PORT=8082
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "8082:8082"
+    depends_on:
+      - mongodb
+    networks:
+      - app-network
+
+  # === Facade Service ===
+  facade-service:
+    build:
+      context: .
+      dockerfile: facade-service/Dockerfile
+    container_name: facade-service
+    environment:
+      - MESSAGES_SERVICE_URL=http://counter-service:8082
+      - LOGGING_SERVICES=logging-service-1:50051,logging-service-2:50051,logging-service-3:50051
+      - PORT=8080
+      - PYTHONUNBUFFERED=1
+    ports:
+      - "8080:8080"
+    depends_on:
+      - logging-service-1
+      - logging-service-2
+      - logging-service-3
+      - counter-service
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  mongo-data:
