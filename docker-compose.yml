@@ -1,7 +1,18 @@
-version: "3.8"
-
 services:
-  # === Hazelcast Cluster (3 nodes) ===
+  # === Config Server (service discovery) ===
+  config-server:
+    build:
+      context: .
+      dockerfile: config-server/Dockerfile
+    container_name: config-server
+    environment:
+      - PORT=8090
+    ports:
+      - "8090:8090"
+    networks:
+      - app-network
+
+  # === Hazelcast Cluster (3 nodes) - Distributed Map + Queue ===
   hz1:
     image: hazelcast/hazelcast:5.3
     container_name: hz1
@@ -58,18 +69,21 @@ services:
       context: .
       dockerfile: logging-service/Dockerfile
     container_name: logging-service-1
+    hostname: logging-service-1
     environment:
       - HAZELCAST_HOST=hz1
       - HAZELCAST_PORT=5701
       - GRPC_PORT=50051
       - SERVICE_NAME=logging-service-1
-      - PYTHONUNBUFFERED=1
+      - CONFIG_SERVER_URL=http://config-server:8090
+      - REGISTRY_NAME=logging-service
     ports:
       - "50051:50051"
     depends_on:
       - hz1
       - hz2
       - hz3
+      - config-server
     networks:
       - app-network
 
@@ -78,18 +92,21 @@ services:
       context: .
       dockerfile: logging-service/Dockerfile
     container_name: logging-service-2
+    hostname: logging-service-2
     environment:
       - HAZELCAST_HOST=hz2
       - HAZELCAST_PORT=5701
       - GRPC_PORT=50051
       - SERVICE_NAME=logging-service-2
-      - PYTHONUNBUFFERED=1
+      - CONFIG_SERVER_URL=http://config-server:8090
+      - REGISTRY_NAME=logging-service
     ports:
       - "50052:50051"
     depends_on:
       - hz1
       - hz2
       - hz3
+      - config-server
     networks:
       - app-network
 
@@ -98,36 +115,48 @@ services:
       context: .
       dockerfile: logging-service/Dockerfile
     container_name: logging-service-3
+    hostname: logging-service-3
     environment:
       - HAZELCAST_HOST=hz3
       - HAZELCAST_PORT=5701
       - GRPC_PORT=50051
       - SERVICE_NAME=logging-service-3
-      - PYTHONUNBUFFERED=1
+      - CONFIG_SERVER_URL=http://config-server:8090
+      - REGISTRY_NAME=logging-service
     ports:
       - "50053:50051"
     depends_on:
       - hz1
       - hz2
       - hz3
+      - config-server
     networks:
       - app-network
 
-  # === Counter Service (messages-service with MongoDB) ===
+  # === Counter Service (balances, MongoDB, queue consumer) ===
   counter-service:
     build:
       context: .
       dockerfile: messages-service/Dockerfile
     container_name: counter-service
+    hostname: counter-service
     environment:
       - MONGO_URI=mongodb://mongodb:27017
       - MONGO_DB=counter_service
+      - HAZELCAST_HOST=hz1
+      - HAZELCAST_PORT=5701
+      - QUEUE_NAME=transactions
+      - CONFIG_SERVER_URL=http://config-server:8090
+      - SERVICE_NAME=counter-service
       - PORT=8082
-      - PYTHONUNBUFFERED=1
     ports:
       - "8082:8082"
     depends_on:
       - mongodb
+      - hz1
+      - hz2
+      - hz3
+      - config-server
     networks:
       - app-network
 
@@ -138,10 +167,11 @@ services:
       dockerfile: facade-service/Dockerfile
     container_name: facade-service
     environment:
-      - MESSAGES_SERVICE_URL=http://counter-service:8082
-      - LOGGING_SERVICES=logging-service-1:50051,logging-service-2:50051,logging-service-3:50051
+      - CONFIG_SERVER_URL=http://config-server:8090
+      - HAZELCAST_HOST=hz2
+      - HAZELCAST_PORT=5701
+      - QUEUE_NAME=transactions
       - PORT=8080
-      - PYTHONUNBUFFERED=1
     ports:
       - "8080:8080"
     depends_on:
@@ -149,6 +179,10 @@ services:
       - logging-service-2
       - logging-service-3
       - counter-service
+      - config-server
+      - hz1
+      - hz2
+      - hz3
     networks:
       - app-network
 

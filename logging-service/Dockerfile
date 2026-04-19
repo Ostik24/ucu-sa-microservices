@@ -11,4 +11,6 @@ RUN python -m grpc_tools.protoc -I/app --python_out=/app --grpc_python_out=/app 
 
 COPY logging-service/app.py /app/app.py
 
+ENV PYTHONUNBUFFERED=1
+
 CMD ["python", "app.py"]

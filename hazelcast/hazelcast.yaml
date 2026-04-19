@@ -13,11 +13,10 @@ hazelcast:
           - hz3
 
   map:
-    distributed-map:
+    messages:
       backup-count: 1
-    safe-map:
-      backup-count: 2
 
   queue:
-    bounded-queue:
-      max-size: 10
+    transactions:
+      backup-count: 1
+      max-size: 0

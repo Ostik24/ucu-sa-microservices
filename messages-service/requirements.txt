@@ -1,2 +1,4 @@
 flask
 pymongo
+requests
+hazelcast-python-client==5.3.0
