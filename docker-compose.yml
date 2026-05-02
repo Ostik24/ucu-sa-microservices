@@ -1,190 +1,189 @@
 services:
-  # === Config Server (service discovery) ===
-  config-server:
-    build:
-      context: .
-      dockerfile: config-server/Dockerfile
-    container_name: config-server
-    environment:
-      - PORT=8090
+  # === Consul (Service Registry, Service Discovery, KV Config Store) ===
+  consul:
+    image: hashicorp/consul:1.18
+    container_name: consul
+    command: agent -dev -client=0.0.0.0 -ui
     ports:
-      - "8090:8090"
+      - "8500:8500"
     networks:
       - app-network
 
-  # === Hazelcast Cluster (3 nodes) - Distributed Map + Queue ===
+  # One-shot bootstrap that pushes Hazelcast/MQ/Mongo config into Consul KV.
+  consul-bootstrap:
+    image: alpine:3.19
+    container_name: consul-bootstrap
+    depends_on:
+      - consul
+    environment:
+      - CONSUL_HTTP_ADDR=http://consul:8500
+    volumes:
+      - ./consul/bootstrap.sh:/bootstrap.sh:ro
+    command: ["sh", "/bootstrap.sh"]
+    restart: "no"
+    networks:
+      - app-network
+
+  # === Hazelcast Cluster ===
   hz1:
     image: hazelcast/hazelcast:5.3
     container_name: hz1
-    ports:
-      - "5701:5701"
+    ports: ["5701:5701"]
     environment:
       - HZ_CLUSTERNAME=dev
       - JAVA_OPTS=-Dhazelcast.config=/opt/hazelcast/config/hazelcast.yaml
     volumes:
       - ./hazelcast/hazelcast.yaml:/opt/hazelcast/config/hazelcast.yaml:ro
-    networks:
-      - app-network
+    networks: [app-network]
 
   hz2:
     image: hazelcast/hazelcast:5.3
     container_name: hz2
-    ports:
-      - "5702:5701"
+    ports: ["5702:5701"]
     environment:
       - HZ_CLUSTERNAME=dev
       - JAVA_OPTS=-Dhazelcast.config=/opt/hazelcast/config/hazelcast.yaml
     volumes:
       - ./hazelcast/hazelcast.yaml:/opt/hazelcast/config/hazelcast.yaml:ro
-    networks:
-      - app-network
+    networks: [app-network]
 
   hz3:
     image: hazelcast/hazelcast:5.3
     container_name: hz3
-    ports:
-      - "5703:5701"
+    ports: ["5703:5701"]
     environment:
       - HZ_CLUSTERNAME=dev
       - JAVA_OPTS=-Dhazelcast.config=/opt/hazelcast/config/hazelcast.yaml
     volumes:
       - ./hazelcast/hazelcast.yaml:/opt/hazelcast/config/hazelcast.yaml:ro
-    networks:
-      - app-network
+    networks: [app-network]
 
   # === MongoDB ===
   mongodb:
     image: mongo:6.0
     container_name: mongodb
-    ports:
-      - "27017:27017"
+    ports: ["27017:27017"]
     volumes:
       - mongo-data:/data/db
-    networks:
-      - app-network
+    networks: [app-network]
 
   # === Logging Service (3 instances) ===
   logging-service-1:
-    build:
-      context: .
-      dockerfile: logging-service/Dockerfile
+    build: { context: ., dockerfile: logging-service/Dockerfile }
     container_name: logging-service-1
     hostname: logging-service-1
     environment:
-      - HAZELCAST_HOST=hz1
-      - HAZELCAST_PORT=5701
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - SERVICE_NAME=logging-service
+      - INSTANCE_ID=logging-service-1
       - GRPC_PORT=50051
-      - SERVICE_NAME=logging-service-1
-      - CONFIG_SERVER_URL=http://config-server:8090
-      - REGISTRY_NAME=logging-service
-    ports:
-      - "50051:50051"
-    depends_on:
-      - hz1
-      - hz2
-      - hz3
-      - config-server
-    networks:
-      - app-network
+      - HEALTH_PORT=8000
+    ports: ["50051:50051"]
+    depends_on: [consul, consul-bootstrap, hz1, hz2, hz3]
+    networks: [app-network]
 
   logging-service-2:
-    build:
-      context: .
-      dockerfile: logging-service/Dockerfile
+    build: { context: ., dockerfile: logging-service/Dockerfile }
     container_name: logging-service-2
     hostname: logging-service-2
     environment:
-      - HAZELCAST_HOST=hz2
-      - HAZELCAST_PORT=5701
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - SERVICE_NAME=logging-service
+      - INSTANCE_ID=logging-service-2
       - GRPC_PORT=50051
-      - SERVICE_NAME=logging-service-2
-      - CONFIG_SERVER_URL=http://config-server:8090
-      - REGISTRY_NAME=logging-service
-    ports:
-      - "50052:50051"
-    depends_on:
-      - hz1
-      - hz2
-      - hz3
-      - config-server
-    networks:
-      - app-network
+      - HEALTH_PORT=8000
+    ports: ["50052:50051"]
+    depends_on: [consul, consul-bootstrap, hz1, hz2, hz3]
+    networks: [app-network]
 
   logging-service-3:
-    build:
-      context: .
-      dockerfile: logging-service/Dockerfile
+    build: { context: ., dockerfile: logging-service/Dockerfile }
     container_name: logging-service-3
     hostname: logging-service-3
     environment:
-      - HAZELCAST_HOST=hz3
-      - HAZELCAST_PORT=5701
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - SERVICE_NAME=logging-service
+      - INSTANCE_ID=logging-service-3
       - GRPC_PORT=50051
-      - SERVICE_NAME=logging-service-3
-      - CONFIG_SERVER_URL=http://config-server:8090
-      - REGISTRY_NAME=logging-service
-    ports:
-      - "50053:50051"
-    depends_on:
-      - hz1
-      - hz2
-      - hz3
-      - config-server
-    networks:
-      - app-network
+      - HEALTH_PORT=8000
+    ports: ["50053:50051"]
+    depends_on: [consul, consul-bootstrap, hz1, hz2, hz3]
+    networks: [app-network]
 
-  # === Counter Service (balances, MongoDB, queue consumer) ===
-  counter-service:
-    build:
-      context: .
-      dockerfile: messages-service/Dockerfile
-    container_name: counter-service
-    hostname: counter-service
+  # === Counter Service (2 instances, both consume from the same queue) ===
+  counter-service-1:
+    build: { context: ., dockerfile: messages-service/Dockerfile }
+    container_name: counter-service-1
+    hostname: counter-service-1
     environment:
-      - MONGO_URI=mongodb://mongodb:27017
-      - MONGO_DB=counter_service
-      - HAZELCAST_HOST=hz1
-      - HAZELCAST_PORT=5701
-      - QUEUE_NAME=transactions
-      - CONFIG_SERVER_URL=http://config-server:8090
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
       - SERVICE_NAME=counter-service
+      - INSTANCE_ID=counter-service-1
       - PORT=8082
-    ports:
-      - "8082:8082"
-    depends_on:
-      - mongodb
-      - hz1
-      - hz2
-      - hz3
-      - config-server
-    networks:
-      - app-network
+    ports: ["8082:8082"]
+    depends_on: [consul, consul-bootstrap, mongodb, hz1, hz2, hz3]
+    networks: [app-network]
 
-  # === Facade Service ===
-  facade-service:
-    build:
-      context: .
-      dockerfile: facade-service/Dockerfile
-    container_name: facade-service
+  counter-service-2:
+    build: { context: ., dockerfile: messages-service/Dockerfile }
+    container_name: counter-service-2
+    hostname: counter-service-2
     environment:
-      - CONFIG_SERVER_URL=http://config-server:8090
-      - HAZELCAST_HOST=hz2
-      - HAZELCAST_PORT=5701
-      - QUEUE_NAME=transactions
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - SERVICE_NAME=counter-service
+      - INSTANCE_ID=counter-service-2
+      - PORT=8082
+    ports: ["8083:8082"]
+    depends_on: [consul, consul-bootstrap, mongodb, hz1, hz2, hz3]
+    networks: [app-network]
+
+  # === Facade Service (2 instances) ===
+  facade-service-1:
+    build: { context: ., dockerfile: facade-service/Dockerfile }
+    container_name: facade-service-1
+    hostname: facade-service-1
+    environment:
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - SERVICE_NAME=facade-service
+      - INSTANCE_ID=facade-service-1
       - PORT=8080
-    ports:
-      - "8080:8080"
+    ports: ["8080:8080"]
     depends_on:
+      - consul
+      - consul-bootstrap
       - logging-service-1
       - logging-service-2
       - logging-service-3
-      - counter-service
-      - config-server
-      - hz1
-      - hz2
-      - hz3
-    networks:
-      - app-network
+      - counter-service-1
+      - counter-service-2
+    networks: [app-network]
+
+  facade-service-2:
+    build: { context: ., dockerfile: facade-service/Dockerfile }
+    container_name: facade-service-2
+    hostname: facade-service-2
+    environment:
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - SERVICE_NAME=facade-service
+      - INSTANCE_ID=facade-service-2
+      - PORT=8080
+    ports: ["8081:8080"]
+    depends_on:
+      - consul
+      - consul-bootstrap
+      - logging-service-1
+      - logging-service-2
+      - logging-service-3
+      - counter-service-1
+      - counter-service-2
+    networks: [app-network]
 
 networks:
   app-network:

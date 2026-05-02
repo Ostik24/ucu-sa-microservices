@@ -1,4 +1,4 @@
 grpcio
 grpcio-tools
 hazelcast-python-client==5.3.0
-requests
+python-consul==1.1.0

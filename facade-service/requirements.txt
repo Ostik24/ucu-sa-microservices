@@ -3,3 +3,5 @@ requests
 grpcio
 grpcio-tools
 hazelcast-python-client==5.3.0
+python-consul==1.1.0
+waitress
